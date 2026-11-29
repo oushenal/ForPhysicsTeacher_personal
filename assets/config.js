@@ -5,9 +5,11 @@
    ============================================================ */
 window.PHYSICS_CONFIG = {
 
-  /* ---------- 作业发布：沿用现有线上地址，站内只做跳转 ---------- */
+  /* ---------- 作业发布：沿用现有线上地址，站内只做跳转 ----------
+     🔑 `?sharecode=` 是访问凭证，去掉会 403，不能省。
+     `#/class2` 是默认落到 2 班；要换成 6 班就写 `#/class6`。 */
   publish: {
-    url: 'https://18730003273146f4a7247dcce0b542fa.app.workbuddy.host',
+    url: 'https://hw-23485.app.workbuddy.host/?sharecode=WQ62J725WN#/class2',
     external: true,   // true = 新标签页打开；false = 站内打开（暂未实现）
   },
 
