@@ -212,6 +212,22 @@ h1, h2, .card-title, .brand-name {
 @media (min-width: 1276px) { .grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 700px)  { .grid { grid-template-columns: minmax(0, 1fr); } }
 
+/* 作业登记只有 1~3 个班：按实际数量铺满，免得 4 列网格留出空格大洞。
+   ⚠️ 两个坑（都踩过）：
+     ① data-n="1" 必须 width:fit-content —— 否则 grid 容器仍铺满整宽，
+        右边的 background:var(--line) 会露成一大块灰。
+     ② 收缩后不能留 margin-inline:auto —— `.main > *` 本来就有 auto，
+        会把 380px 的小网格居中飘在页面中间。所以外面套一层 .gridbox
+        负责对齐（和 .sect 同宽），grid 自己 margin-inline:0 贴左。
+   —— .gridbox 是纯定位容器，不带任何外观。 */
+.gridbox { max-width: var(--maxw); margin-inline: auto; }
+.grid[data-n="1"] { grid-template-columns: minmax(0, 380px); width: fit-content; margin-inline: 0; }
+.grid[data-n="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.grid[data-n="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 700px) {
+  .grid[data-n] { grid-template-columns: minmax(0, 1fr); width: auto; }
+}
+
 .card {
   position: relative;
   display: flex; flex-direction: column;
@@ -294,6 +310,44 @@ h1, h2, .card-title, .brand-name {
   opacity: 1; color: var(--brand); border-color: var(--brand); font-weight: 600;
 }
 .card-del:disabled { cursor: progress; }
+
+/* ---------- 班级管理：卡片上的改名 / 归档 ---------- */
+/* 两个按钮并排在编号左侧：改名 72px、归档 46px（编号在 22px） */
+.card-del.card-manage { right: 72px; font-size: 13px; }
+.card-del.card-archive:hover { color: var(--brand); border-color: var(--brand); }
+/* 标题让出按钮区，否则长班名会钻到按钮下面 */
+.card-wrap[data-manage="1"] .card-title { margin-right: 74px; }
+
+/* 已归档的卡片：退一档底色，一眼看出不是当前在带的班 */
+.card-wrap[data-archived="1"] .card { background: var(--surface-2); }
+.card-wrap[data-archived="1"] .card-title { color: var(--ink-2); }
+.card-wrap[data-archived="1"] .card-cta { color: var(--ink-2); }
+
+/* 改名态卡片（grid 里的一张卡，不是链接） */
+.card--edit {
+  justify-content: flex-start; gap: 10px;
+  min-height: 208px;
+}
+.card--edit .card-title { margin: 0 0 4px; }
+.card--edit .input { width: 100%; }
+.card--edit .card-desc { flex: none; margin: 0; }
+.card-editbar { display: flex; gap: 8px; margin-top: auto; padding-bottom: 14px; }
+
+/* 已归档折叠区 */
+.archfold { margin-top: 20px; border-top: 1px solid var(--line); }
+.archfold > summary {
+  display: flex; align-items: baseline; gap: 10px;
+  padding: 12px 0 10px; cursor: pointer;
+  font-size: var(--fs-sm); color: var(--ink-2);
+  list-style: none;
+}
+.archfold > summary::-webkit-details-marker { display: none; }
+.archfold > summary::before {
+  content: "＋"; font-family: var(--font-mono); color: var(--ink-3);
+}
+.archfold[open] > summary::before { content: "－"; }
+.archfold-hint { font-size: 11px; color: var(--ink-3); }
+.archfold .gridbox { margin-top: 4px; }
 
 /* ---------- 首页「＋ 添加板块」 ---------- */
 .homeadd { margin-top: 18px; }
@@ -887,6 +941,94 @@ h1, h2, .card-title, .brand-name {
   .streakjobs { flex: 1 1 100%; text-align: left; white-space: normal; }
 }
 
+/* ---------- 表扬名单 ---------- */.praiserow {
+  display: flex; align-items: baseline; gap: 10px;
+  padding: 11px 18px;
+  border-top: 1px solid var(--line);
+}
+.praiserow:first-child { border-top: 0; }
+.praiserow:hover { background: var(--surface-2); }
+.praiserow .stuno { flex: none; }
+.praiserow .stuname { flex: 1 1 auto; min-width: 0; }
+.praise-cnt {
+  flex: none; font-family: var(--font-mono); font-size: var(--fs-sm);
+  color: var(--ok); font-weight: 600;
+}
+.praise-redo { flex: none; font-size: 11px; color: var(--ink-3); }
+@media (max-width: 560px) {
+  .praiserow { flex-wrap: wrap; gap: 3px 10px; }
+  .praiserow .stuname { flex: 1 1 60%; }
+}
+
+/* ---------- 随机抽人 ---------- */
+.picktabs { display: flex; gap: 4px; margin-left: auto; }
+.picktab {
+  padding: 6px 14px; font: inherit; font-size: var(--fs-sm);
+  color: var(--ink-2); background: transparent;
+  border: 1px solid transparent; border-radius: var(--r-sm);
+  cursor: pointer;
+  transition: color var(--dur) var(--ease), border-color var(--dur) var(--ease),
+              background var(--dur) var(--ease);
+}
+.picktab:hover { border-color: var(--line-strong); color: var(--ink); }
+.picktab.is-on {
+  color: var(--brand-deep); background: var(--brand-tint);
+  border-color: var(--brand); font-weight: 600;
+}
+
+/* 舞台：大留白 + 一条细边，让人盯着中间那个名字 */
+.pickstage {
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  gap: 12px;
+  min-height: 268px;
+  margin-bottom: 18px;
+  padding: 40px 24px;
+  text-align: center;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+.pick-no {
+  font-family: var(--font-mono); font-size: var(--fs-sm);
+  color: var(--ink-3); letter-spacing: 0.12em;
+  min-height: 1.4em;
+}
+.pick-name {
+  font-family: var(--font-title); font-size: 44px; font-weight: 600;
+  letter-spacing: 0.06em; line-height: 1.2;
+  color: var(--ink);
+}
+.pick-meta {
+  font-size: var(--fs-sm); color: var(--ink-3);
+  min-height: 1.6em;
+}
+/* 连续 ≥2 次才用身份色 —— 1 次就中性说，别一上来就吓人 */
+.pick-meta[data-warn="1"] { color: var(--brand); font-weight: 600; }
+
+/* 滚动中：名字轻微虚化，暗示"还在转" */
+.pickstage.is-rolling .pick-name { opacity: 0.72; }
+/* 定格：名字落下来 */
+.pickstage.is-settled .pick-name { animation: pick-settle 220ms var(--ease) both; }
+@keyframes pick-settle {
+  from { transform: translateY(-7px); opacity: 0.35; }
+  to   { transform: none; opacity: 1; }
+}
+
+.pickops {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+}
+.pickcount {
+  font-family: var(--font-mono); font-size: 11px; color: var(--ink-3);
+  margin-left: 2px;
+}
+@media (max-width: 560px) {
+  .pickstage { min-height: 220px; padding: 30px 18px; }
+  .pick-name { font-size: 34px; }
+  .pickops { gap: 8px; }
+  .pickcount { flex: 1 1 100%; margin-left: 0; }
+}
+
 /* ---------- 学号快速标记面板（录入页右侧） ---------- */
 .qpanel {
   position: sticky; top: 16px;
@@ -1073,6 +1215,61 @@ input[type="date"].input { font-family: var(--font-mono); font-size: var(--fs-sm
   animation: spin 0.7s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* ============================================================
+   物理演示 · 上传区
+   ============================================================ */
+.uploadbox {
+  margin-bottom: 18px;
+  border: 1px solid var(--line); border-radius: var(--r);
+  background: var(--surface);
+}
+.uploadbox > summary {
+  display: flex; align-items: center; gap: 8px;
+  padding: 12px 16px; cursor: pointer;
+  font-size: var(--fs-sm); color: var(--ink-2);
+  list-style: none;
+}
+.uploadbox > summary::-webkit-details-marker { display: none; }
+.uploadbox > summary::before {
+  content: "＋"; font-family: var(--font-mono); color: var(--ink-3);
+}
+.uploadbox[open] > summary::before { content: "－"; }
+.uploadbox > summary:hover { color: var(--ink); }
+
+.uploadbody { padding: 0 16px 16px; }
+.upload-hint {
+  margin: 0 0 12px; font-size: 11px; line-height: 1.8; color: var(--ink-3);
+}
+.upload-hint b { color: var(--ink-2); }
+.upload-hint code { font-family: var(--font-mono); font-size: 11px; }
+
+/* 原生 file input：不美化控件（各浏览器差异太大），只给点边距 */
+.upload-pick { display: block; margin-bottom: 12px; max-width: 100%; font-size: var(--fs-sm); }
+
+.uploadbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.uploadstatus { font-family: var(--font-mono); font-size: 11px; color: var(--ink-3); }
+
+.uploadresults { margin-top: 10px; }
+.uploadresults:empty { display: none; }
+.upload-line {
+  margin: 4px 0 0; font-size: 11px; line-height: 1.7;
+  padding-left: 12px; position: relative; color: var(--ink-2);
+}
+.upload-line::before {
+  content: "·"; position: absolute; left: 2px; color: var(--ink-3);
+}
+.upload-line--ok { color: var(--ok); }
+.upload-line--warn { color: var(--warn); }
+.upload-line--bad { color: var(--bad); }
+
+/* 列表里标记「只在 Supabase，仓库里还没有」 */
+.demosrc {
+  flex: none; padding: 1px 7px; border-radius: 999px;
+  font-size: 10px; letter-spacing: 0.04em;
+  color: var(--ink-2); background: var(--surface-2);
+  border: 1px solid var(--line);
+}
 
 /* ============================================================
    物理演示 · 站内 iframe 舞台

@@ -11,11 +11,14 @@
          '#/hwlog/<班名>'              该班作业批次列表
          '#/hwlog/<班名>/<assignmentId>' 打钩录入
    ============================================================ */
-import { el, safeDecode, toast } from '../../assets/dom.js?v=49';
-import { isSignedIn, currentEmail, signOut, sb } from '../../assets/supabase.js?v=49';
-import { renderAuthCard } from '../../assets/authcard.js?v=49';
-import { renderImport, IMPORT_SEG } from './import.js?v=49';
-import { computeStreaks, streakJobsText } from './streak.js?v=49';
+import { el, safeDecode, toast } from '../../assets/dom.js?v=63';
+import { isSignedIn, currentEmail, signOut, sb } from '../../assets/supabase.js?v=63';
+import { renderAuthCard } from '../../assets/authcard.js?v=63';
+import { renderImport, IMPORT_SEG } from './import.js?v=63';
+import { computeStreaks, streakJobsText } from './streak.js?v=63';
+import { pageHead, notice, button, fmtDate, analysisShell, loadingLine } from './ui.js?v=63';
+import { renderPick, resetPick } from './pick.js?v=63';
+import { renderPraise } from './praise.js?v=63';
 
 /* ------------------------------------------------------------
    标记定义 —— 顺序即点击循环顺序
@@ -31,6 +34,10 @@ const nextMark = (m) => CYCLE[(CYCLE.indexOf(m) + 1) % CYCLE.length];
 
 /** 路由片段：'#/hwlog/~streak'（跨班统计，不挂在某个班下面） */
 const STREAK_SEG = '~streak';
+const PICK_SEG = '~pick';
+const PRAISE_SEG = '~praise';
+/** 三个「分析页」都要全量异常记录，共用一份缓存 */
+const ANALYSIS_SEGS = new Set([STREAK_SEG, PICK_SEG, PRAISE_SEG]);
 
 /* ------------------------------------------------------------
    模块状态
@@ -47,6 +54,8 @@ const S = {
   renaming: false,        // 录入页：改名表单是否展开
   streakMarks: null,      // 全量异常记录 Map<assignmentId, Map<studentId, mark>>（连续缺交统计）
   streakLoading: false,
+  editingCohort: '',      // 概览页：正在改名的 cohort.id
+  archivedOpen: false,    // 概览页：已归档区是否展开
 };
 
 let saveTimer = null;
@@ -54,13 +63,35 @@ let saveTimer = null;
 /* ------------------------------------------------------------
    取数
    ------------------------------------------------------------ */
+/* 第 ⑧ 段 SQL 有没有跑过 —— 探测一次就记住。
+   没跑过时 archived_at 列不存在，整条 select 会 400，
+   作业登记会直接打不开。所以这里降级成不带该列的查询：
+   归档功能暂时不可用，但主流程照常。 */
+let hasArchiveCol = true;
+
+const COHORT_SELECT_ARCH = 'select=id,name,sort,archived_at,'
+  + 'students(id,student_no,name,sort,active),assignments(id,title,assign_date,sort)'
+  + '&order=sort';
+const COHORT_SELECT_BASE = 'select=id,name,sort,'
+  + 'students(id,student_no,name,sort,active),assignments(id,title,assign_date,sort)'
+  + '&order=sort';
+
 async function loadCohorts(force = false) {
   if (S.cohorts.length && !force) return S.cohorts;
-  const rows = await sb.select(
-    'cohorts',
-    'select=id,name,sort,students(id,student_no,name,sort,active),assignments(id,title,assign_date,sort)'
-    + '&order=sort',
-  );
+
+  let rows;
+  if (hasArchiveCol) {
+    try {
+      rows = await sb.select('cohorts', COHORT_SELECT_ARCH);
+    } catch (e) {
+      if (!/archived_at|42703|column/i.test(e.message)) throw e;
+      hasArchiveCol = false;                 // 第 ⑧ 段还没跑
+      rows = await sb.select('cohorts', COHORT_SELECT_BASE);
+    }
+  } else {
+    rows = await sb.select('cohorts', COHORT_SELECT_BASE);
+  }
+
   S.cohorts = (rows || []).map((c) => ({
     ...c,
     students: (c.students || []).filter((s) => s.active).sort((a, b) => a.sort - b.sort),
@@ -160,7 +191,7 @@ async function saveMarks(assignmentId, marks) {
   await sb.del('hw_marks', filter);
 }
 
-/** 拉**全量**异常记录 → Map<assignmentId, Map<studentId, mark>>（连续缺交统计用） */
+/** 拉**全量**异常记录 → Map<assignmentId, Map<studentId, mark>>（分析页用） */
 async function loadAllMarks() {
   const rows = await sb.select('hw_marks', 'select=assignment_id,student_id,mark');
   const m = new Map();
@@ -172,32 +203,21 @@ async function loadAllMarks() {
   return m;
 }
 
-/* ------------------------------------------------------------
-   通用小件
-   ------------------------------------------------------------ */
-function pageHead(title, sub) {
-  const h = el('div', 'page-head');
-  h.appendChild(el('h1', null, title));
-  if (sub) h.appendChild(el('p', 'page-sub', sub));
-  return h;
+/**
+ * 确保全量记录已加载（幂等）。
+ * 三个分析页共用同一份缓存，只触发一次请求；读失败也只算一次，不会变成重试循环。
+ */
+function ensureMarks() {
+  if (S.streakMarks || S.streakLoading) return;
+  S.streakLoading = true;
+  loadAllMarks()
+    .then((m) => { S.streakMarks = m; S.streakLoading = false; S.error = ''; rerender(); })
+    .catch((e) => {
+      S.streakLoading = false;
+      S.error = '读取作业记录失败：' + e.message;
+      rerender();
+    });
 }
-
-function notice(text, kind) {
-  const n = el('div', 'notice');
-  if (kind) n.dataset.kind = kind;
-  n.appendChild(el('span', 'mk', kind === 'bad' ? '○' : '●'));
-  n.appendChild(el('span', 'notice-txt', text));
-  return n;
-}
-
-function button(text, cls) {
-  const b = el('button', 'btn' + (cls ? ' ' + cls : ''));
-  b.type = 'button';
-  b.textContent = text;
-  return b;
-}
-
-const fmtDate = (d) => (d ? d.slice(5).replace('-', '月') + '日' : '');
 
 /* ------------------------------------------------------------
    登录面板 —— 已抽到 assets/authcard.js（成绩归档也要用同一份）
@@ -207,7 +227,131 @@ const fmtDate = (d) => (d ? d.slice(5).replace('-', '月') + '日' : '');
 /* ------------------------------------------------------------
    概览：班级卡片
    ------------------------------------------------------------ */
+/* ------------------------------------------------------------
+   班级管理：改名 / 归档 / 恢复
+   ------------------------------------------------------------
+   ⚠️ 名字就是路由（'#/hwlog/2班'）。改名后旧的地址会 404 ——
+      页面上给一句「班级不存在」，老师回列表点一下就好。
+      没改成用 id 做路由：那要改掉所有链接，而改名本身是低频操作。
+   ------------------------------------------------------------ */
+
+/** 改名（概览页卡片）—— 表上有 unique(user_id,name)，先查内存给人话 */
+async function renameCohort(c, raw) {
+  const t = String(raw || '').trim();
+  if (!t) throw new Error('班级名不能空着');
+  if (t === c.name) return false;
+  if (S.cohorts.some((x) => x.id !== c.id && x.name === t)) {
+    throw new Error(`已经有班级叫「${t}」了`);
+  }
+  await sb.update('cohorts', `id=eq.${c.id}`, { name: t });
+  c.name = t;
+  return true;
+}
+
+/** 归档 / 取消归档。只写时间戳，不删任何数据。 */
+async function setCohortArchived(c, on) {
+  const val = on ? new Date().toISOString() : null;
+  await sb.update('cohorts', `id=eq.${c.id}`, { archived_at: val });
+  c.archived_at = val;
+}
+
+/** 概览页里正在改名的卡片：整张换成输入框 */
+function cohortEditCard(c) {
+  const box = el('div', 'card card--edit');
+  box.appendChild(el('span', 'card-no', String(c.sort || '').padStart(2, '0')));
+  box.appendChild(el('h2', 'card-title', '改班级名'));
+
+  const inp = document.createElement('input');
+  inp.type = 'text';
+  inp.className = 'input';
+  inp.value = c.name;
+  inp.placeholder = '例如：2026级2班';
+  inp.setAttribute('aria-label', '班级名');
+  box.appendChild(inp);
+
+  box.appendChild(el('p', 'card-desc',
+    '只改这个班的显示名，学生和作业记录都跟着走。'));
+
+  const bar = el('div', 'card-editbar');
+  const save = button('保存', 'btn-primary');
+  const cancel = button('取消');
+  bar.appendChild(save);
+  bar.appendChild(cancel);
+  box.appendChild(bar);
+
+  const close = () => { S.editingCohort = ''; rerender(); };
+  cancel.addEventListener('click', close);
+  save.addEventListener('click', async () => {
+    save.disabled = true; save.textContent = '保存中…';
+    try {
+      const changed = await renameCohort(c, inp.value);
+      S.editingCohort = '';
+      if (changed) toast(`已改名为「${c.name}」`);
+      rerender();
+    } catch (e) {
+      save.disabled = false; save.textContent = '保存';
+      inp.focus(); inp.select();
+      toast('改名失败：' + e.message);
+    }
+  });
+  inp.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); save.click(); }
+    if (e.key === 'Escape') { e.preventDefault(); close(); }
+  });
+  setTimeout(() => { inp.focus(); inp.select(); }, 0);
+  return box;
+}
+
 function cohortCard(c) {
+  if (S.editingCohort === c.id) {
+    const w = el('div', 'card-wrap');
+    w.appendChild(cohortEditCard(c));
+    return w;
+  }
+
+  const wrap = el('div', 'card-wrap');
+  if (c.archived_at) wrap.dataset.archived = '1';
+  wrap.dataset.manage = '1';        // 标题让出右上角两个按钮的位置
+  wrap.appendChild(cohortCardInner(c));
+
+  /* 管理按钮：都是 <a> 的兄弟节点（卡片是链接，不能嵌按钮） */
+  const ren = el('button', 'card-del card-manage', '✎');
+  ren.type = 'button';
+  ren.title = '改班级名';
+  ren.addEventListener('click', (ev) => {
+    ev.preventDefault(); ev.stopPropagation();
+    S.editingCohort = c.id;
+    rerender();
+  });
+  wrap.appendChild(ren);
+
+  // 归档按钮只在数据库有 archived_at 列时出现（否则点了必然失败）
+  if (!hasArchiveCol) return wrap;
+
+  const arc = el('button', 'card-del card-manage card-archive',
+    c.archived_at ? '↺' : '⬒');
+  arc.type = 'button';
+  arc.title = c.archived_at ? '恢复到在读' : '归档（收起来，数据不删）';
+  arc.addEventListener('click', async (ev) => {
+    ev.preventDefault(); ev.stopPropagation();
+    if (arc.disabled) return;
+    arc.disabled = true;
+    try {
+      await setCohortArchived(c, !c.archived_at);
+      toast(c.archived_at ? `「${c.name}」已归档` : `「${c.name}」已恢复`);
+      rerender();
+    } catch (e) {
+      arc.disabled = false;
+      toast('操作失败：' + e.message);
+    }
+  });
+  wrap.appendChild(arc);
+
+  return wrap;
+}
+
+/** 卡片本体（原 cohortCard 的内容） */
+function cohortCardInner(c) {
   const a = el('a', 'card');
   a.href = `#/hwlog/${encodeURIComponent(c.name)}`;
 
@@ -228,7 +372,7 @@ function cohortCard(c) {
 
   const foot = el('div', 'card-foot');
   foot.appendChild(el('span', 'card-cta', '打开登记'));
-  foot.appendChild(el('span', 'card-store', 'Supabase'));
+  foot.appendChild(el('span', 'card-store', c.archived_at ? '已归档' : 'Supabase'));
   a.appendChild(foot);
   return a;
 }
@@ -243,9 +387,20 @@ function renderOverview() {
   const out = button('退出登录');
   out.addEventListener('click', () => { signOut(); rerender(); });
   bar.appendChild(out);
+
+  const addC = button('＋ 新建班级', 'btn-primary');
+  addC.title = '上传花名册 Excel，建一个新班';
+  addC.addEventListener('click', () => { location.hash = `#/hwlog/${IMPORT_SEG}`; });
+  bar.appendChild(addC);
   f.appendChild(bar);
 
   if (S.error) f.appendChild(notice(S.error, 'bad'));
+
+  if (!hasArchiveCol) {
+    f.appendChild(notice(
+      '归档功能还没开通 —— 去 Supabase 的 SQL Editor 跑一下 '
+      + 'docs/supabase-schema-8-班级归档.sql，跑完刷新本页。'));
+  }
 
   if (!S.cohorts.length) {
     const box = el('div', 'linklist');
@@ -255,35 +410,86 @@ function renderOverview() {
     box.appendChild(head);
     const body = el('div', 'howto');
     body.innerHTML =
-      `<p>依次执行 <code>docs/</code> 下的三段 SQL：<br>
-        <code>1-建表.sql</code> → <code>2-RLS策略.sql</code> → <code>3-导入现有数据.sql</code></p>
-       <p>第 3 段会把你在本地版里已经登记的 2班 / 6班 全部导进来。</p>`;
+      `<p>点上面的「＋ 新建班级」，把花名册 Excel 传上来，班级会自动建好。</p>
+       <p>（如果连表都还没建，先按顺序跑 <code>docs/</code> 下的
+        <code>1-建表.sql</code> → <code>2-RLS策略.sql</code>）</p>`;
     box.appendChild(body);
     f.appendChild(box);
     return f;
   }
 
+  /* ---------- 在读 / 已归档 分组 ---------- */
+  const live = S.cohorts.filter((c) => !c.archived_at);
+  const archived = S.cohorts.filter((c) => c.archived_at);
+
+  if (live.length) {
+    const sec = el('div', 'sect');
+    sec.appendChild(el('h2', null, '在读'));
+    sec.appendChild(el('span', 'cnt', `${live.length} 个班`));
+    sec.appendChild(el('span', 'rule'));
+    f.appendChild(sec);
+    f.appendChild(cohortGrid(live));
+  } else {
+    f.appendChild(notice('没有在读的班级 —— 都在下面归档区里，可以点 ↺ 恢复。'));
+  }
+
+  if (archived.length) {
+    const det = el('details', 'archfold');
+    if (S.archivedOpen) det.open = true;
+    const sum = el('summary');
+    sum.appendChild(el('span', null, `已归档（${archived.length}）`));
+    sum.appendChild(el('span', 'archfold-hint', '收起来的历史班级，数据都在；点 ↺ 可恢复'));
+    det.appendChild(sum);
+    det.appendChild(cohortGrid(archived));
+    det.addEventListener('toggle', () => { S.archivedOpen = det.open; });
+    f.appendChild(det);
+  }
+
+  /* ---------- 底部：三个分析入口 ---------- */
+  const sec = el('div', 'sect');
+  sec.appendChild(el('h2', null, '分析'));
+  sec.appendChild(el('span', 'cnt', '3'));
+  sec.appendChild(el('span', 'rule'));
+  f.appendChild(sec);
+
+  const list = el('div', 'linklist');
+  list.appendChild(navRow('连续缺交名单', '连续 2 次以上未交，含次数与明细', `#/hwlog/${STREAK_SEG}`));
+  list.appendChild(navRow('随机抽人', '从最近一次未交名单里抽，滚动定格', `#/hwlog/${PICK_SEG}`));
+  list.appendChild(navRow('表扬名单', '从未欠交的学生，含上交次数', `#/hwlog/${PRAISE_SEG}`));
+  f.appendChild(list);
+
+  return f;
+}
+
+/** 概览页的一组班级卡片（在读 / 已归档共用）
+    外面套 .gridbox：它负责限宽+对齐（和 .sect 同宽），
+    grid 自己单班时会收缩成 380px，不能再靠 auto margin 定位。 */
+function cohortGrid(list) {
   const grid = el('div', 'grid');
-  for (const c of S.cohorts) grid.appendChild(cohortCard(c));
-  const n = (4 - (S.cohorts.length % 4)) % 4;
-  for (let i = 0; i < n; i++) {
+  // 1~3 个班时按实际数量铺满列 —— 否则 4 列网格会留出两格空白大洞
+  if (list.length <= 3) grid.dataset.n = String(list.length);
+  for (const c of list) grid.appendChild(cohortCard(c));
+  // 4 个及以上才需要幽灵格补最后一排（默认 4 列）
+  const ghost = list.length >= 4 ? (4 - (list.length % 4)) % 4 : 0;
+  for (let i = 0; i < ghost; i++) {
     const g = el('div', 'card card-ghost');
     g.setAttribute('aria-hidden', 'true');
     grid.appendChild(g);
   }
-  f.appendChild(grid);
+  const box = el('div', 'gridbox');
+  box.appendChild(grid);
+  return box;
+}
 
-  // 底部入口：跨班连续缺交统计
-  const tools = el('div', 'linklist homeadd');
-  const streakLink = el('a', 'linkadd linkadd-btn');
-  streakLink.href = `#/hwlog/${STREAK_SEG}`;
-  streakLink.appendChild(el('span', 'mk', '○'));
-  streakLink.appendChild(el('span', 'why', '连续缺交名单'));
-  streakLink.appendChild(el('span', 'homeadd-n', '两个班 · 连续 2 次以上未交'));
-  tools.appendChild(streakLink);
-  f.appendChild(tools);
-
-  return f;
+/** 概览底部的分析入口行（和作业批次列表同一套 linkrow 结构） */
+function navRow(name, desc, href) {
+  const a = el('a', 'linkrow');
+  a.href = href;
+  a.appendChild(el('span', 'link-name', name));
+  a.appendChild(el('span', 'link-desc', desc));
+  a.appendChild(el('span', 'link-url', ''));
+  a.appendChild(el('span', 'link-go', '→'));
+  return a;
 }
 
 /* ------------------------------------------------------------
@@ -1007,15 +1213,14 @@ function renderEntry(c, assignment) {
    「建了但还没录」，它会被当成全员 √，把所有人的连续记录打断 ——
    所以页面顶部把基准作业标题写出来，让人一眼看出数据对不对。
    ------------------------------------------------------------ */
-function renderStreak() {
-  const f = document.createDocumentFragment();
+function renderStreak(cohorts, marks) {
+  const { frag: f, bar } = analysisShell(
+    '连续缺交',
+    '从最近一次作业往回数，连续 2 次及以上未交的学生。',
+  );
 
-  f.appendChild(pageHead('连续缺交', '从最近一次作业往回数，连续 2 次及以上未交的学生。'));
-
-  const bar = el('div', 'toolbar');
-  const back = el('a', 'btn', '← 作业登记');
-  back.href = '#/hwlog';
-  bar.appendChild(back);
+  if (S.error) f.appendChild(notice(S.error, 'bad'));
+  if (!marks) return loadingLine(f);
 
   // 复制按钮放在顶部工具栏（放页面最下方会被误以为是最后一个班的按钮）
   const copyLines = [];
@@ -1032,21 +1237,6 @@ function renderStreak() {
     }
   });
   bar.appendChild(cp);
-  f.appendChild(bar);
-
-  if (S.error) f.appendChild(notice(S.error, 'bad'));
-
-  /* 首次进来先拉全量异常记录 */
-  if (!S.streakMarks) {
-    if (!S.streakLoading) {
-      S.streakLoading = true;
-      loadAllMarks()
-        .then((m) => { S.streakMarks = m; S.streakLoading = false; rerender(); })
-        .catch((e) => { S.streakLoading = false; S.error = '统计失败：' + e.message; rerender(); });
-    }
-    f.appendChild(el('p', 'page-sub', '正在统计…'));
-    return f;
-  }
 
   const rule = el('div', 'howto');
   rule.innerHTML =
@@ -1058,10 +1248,10 @@ function renderStreak() {
   // copyLines 在工具栏那一段已经声明（按钮的闭包要用它）
   let total = 0;
 
-  for (const c of S.cohorts) {
+  for (const c of cohorts) {
     // sort 升序（旧→新）给计算用；显示时按「最新在前」
     const asg = [...c.assignments].sort((x, y) => (x.sort ?? 0) - (y.sort ?? 0));
-    const list = computeStreaks(c.students, asg, S.streakMarks);
+    const list = computeStreaks(c.students, asg, marks);
     total += list.length;
 
     const sec = el('div', 'sect');
@@ -1155,7 +1345,8 @@ export function renderHwlog(segments) {
   // 🔴 导入页必须在「班级不存在」判定**之前**：
   //    从零开始时（库里还没有这个班）正是最需要导入的时候，
   //    先判 !c 会直接把入口堵死，变成"想建班得先进班"的死循环。
-  if (assignmentId === IMPORT_SEG) {
+  //    顶层入口 '#/hwlog/~import' = 新建班级（不预设班名）。
+  if (assignmentId === IMPORT_SEG || cohortName === IMPORT_SEG) {
     // 班级列表可能还没拉到（直接从书签进这个地址），顺手拉一次
     if (!S.cohorts.length) {
       loadCohorts(true).then(() => rerender()).catch(() => {});
@@ -1164,14 +1355,24 @@ export function renderHwlog(segments) {
       cohorts: S.cohorts,
       rerender,
       reload: (force) => loadCohorts(force),
-      defaultCohort: cohortName,
+      // 从某个班点进来时，猜不到班级名就用那个班兜底
+      defaultCohort: cohortName === IMPORT_SEG ? '' : cohortName,
     });
   }
 
-  // 连续缺交统计：'#/hwlog/~streak'（跨班，不挂在某个班下面）
-  if (cohortName === STREAK_SEG) return renderStreak();
-  // 不在统计页就把全量缓存丢掉，下次进来重新拉（录入改了标记也不会看到旧数据）
+  /* ---------- 三个分析页（跨班，不挂在某个班下面） ----------
+     '#/hwlog/~streak' 连续缺交 · '#/hwlog/~pick' 随机抽人 · '#/hwlog/~praise' 表扬名单
+     三者都要全量异常记录：这里统一触发一次加载，页面自己处理 marks=null */
+  if (cohortName !== PICK_SEG) resetPick();   // 离开抽人页 = 本轮结束
+  if (ANALYSIS_SEGS.has(cohortName)) {
+    ensureMarks();
+    if (cohortName === STREAK_SEG) return renderStreak(S.cohorts, S.streakMarks);
+    if (cohortName === PICK_SEG) return renderPick(S.cohorts, S.streakMarks, rerender);
+    return renderPraise(S.cohorts, S.streakMarks);
+  }
+  // 不在分析页就把全量缓存丢掉，下次进来重新拉（录入改了标记也不会看到旧数据）
   S.streakMarks = null;
+  if (cohortName) S.editingCohort = '';   // 离开概览页就收起改名态
 
   if (!cohortName) return renderOverview();
   if (!c) {

@@ -10,13 +10,13 @@
    账户操作（改密码、注销）都打 GoTrue 的 /auth/v1/user，
    危险操作（注销、覆盖）一律两步确认。
    ============================================================ */
-import { el, toast } from '../../assets/dom.js?v=49';
+import { el, toast } from '../../assets/dom.js?v=63';
 import {
   isSignedIn, currentEmail, currentDisplayName, signOut,
   updateDisplayName, updatePassword, deleteAccount, diagnose,
-} from '../../assets/supabase.js?v=49';
-import { renderAuthCard } from '../../assets/authcard.js?v=49';
-import { listThemes, currentTheme, setTheme, listHues, currentHue, setHue } from '../../assets/theme.js?v=49';
+} from '../../assets/supabase.js?v=63';
+import { renderAuthCard } from '../../assets/authcard.js?v=63';
+import { listThemes, currentTheme, setTheme, listHues, currentHue, setHue } from '../../assets/theme.js?v=63';
 
 let rerender = () => {};
 
@@ -402,7 +402,8 @@ function aboutSection() {
   box.innerHTML =
     `<p><b>physics · 个人工作台</b> —— 高中物理教师的日常工具集。</p>
      <p>数据存放：作业登记与成绩归档在 <b>Supabase</b>（学生姓名成绩只进私有库 + 行级权限）；</p>
-     <p>物理演示文件在 <b>GitHub 公开仓库</b>（不含学生数据）。</p>`;
+     <p>物理演示：可以放 <b>GitHub 仓库</b>，也可以在这里直接<b>上传</b>
+        （存在 Supabase 的公开桶，不含学生数据）。</p>`;
   sec.appendChild(box);
   return sec;
 }

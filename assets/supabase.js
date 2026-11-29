@@ -224,7 +224,7 @@ async function ensureFresh() {
 async function req(method, path, { body, headers = {}, prefer } = {}) {
   if (!isConfigured()) throw new Error('还没配置 Supabase 连接');
   const token = await ensureFresh();
-  if (!token) throw new Error('NOT_SIGNED_IN');
+  if (!token) throw new Error('还没登录，或登录已失效 —— 先登录一次');
 
   const res = await fetch(`${BASE}/rest/v1/${path}`, {
     method,
@@ -300,7 +300,7 @@ export const sb = {
 async function storageReq(method, path, { body, headers = {} } = {}) {
   if (!isConfigured()) throw new Error('还没配置 Supabase 连接');
   const token = await ensureFresh();
-  if (!token) throw new Error('NOT_SIGNED_IN');
+  if (!token) throw new Error('还没登录，或登录已失效 —— 先登录一次');
 
   const res = await fetch(`${BASE}/storage/v1/${path}`, {
     method,
@@ -318,8 +318,17 @@ async function storageReq(method, path, { body, headers = {} } = {}) {
     try {
       const j = JSON.parse(t);
       msg = j.message || j.error || msg;
-      if (/Bucket not found/i.test(msg)) msg = '存储桶 grades 不存在 —— 第 4 段 SQL 跑了吗？';
-      if (/row-level security|policy/i.test(msg)) msg = '存储桶策略拦住了 —— 第 4 段 SQL 里的 storage.objects 策略建了吗？';
+      // 桶名从 path 里取 —— 注意两种形态：
+      //   'object/demos/xxx'      → [1] = demos
+      //   'object/list/demos'     → [1] 是 'list'，桶名在 [2]
+      const segs = String(path).split('/');
+      const bucketName = (segs[1] === 'list' ? segs[2] : segs[1]) || '存储';
+      if (/Bucket not found/i.test(msg)) {
+        msg = `存储桶 ${bucketName} 不存在 —— 对应的建桶 SQL 跑了吗？`;
+      }
+      if (/row-level security|policy/i.test(msg)) {
+        msg = '存储桶策略拦住了 —— storage.objects 的策略建了吗？';
+      }
     } catch { if (t) msg += ' — ' + t.slice(0, 140); }
     throw new Error(msg);
   }
@@ -355,7 +364,63 @@ export const sbStore = {
       headers: { 'Content-Type': 'application/json' },
     });
   },
+
+  /* ---------- 公开桶（物理演示用） ----------
+     和上面私有桶的区别：文件能直接给 iframe 用直链，
+     不需要先下载成 Blob。路径用**可读的文件名**（要同步到 GitHub，
+     仓库那边是平铺的中文名），所以 key 由调用方拼好传进来。 */
+
+  /** 上传到公开桶；path 形如 '{user_id}/追及相遇.html'，同名覆盖 */
+  async uploadPublic(bucket, path, file) {
+    await storageReq('POST', `object/${bucket}/${encodePath(path)}`, {
+      body: file,
+      headers: {
+        'Content-Type': file.type || 'text/html;charset=utf-8',
+        'x-upsert': 'true',
+      },
+    });
+  },
+
+  /** 列公开桶某个前缀下的文件 → [{ name, size, updated_at }] */
+  async listPublic(bucket, prefix = '') {
+    const res = await storageReq('POST', `object/list/${bucket}`, {
+      body: JSON.stringify({
+        prefix,
+        limit: 200,
+        sortBy: { column: 'name', order: 'asc' },
+      }),
+      headers: { 'Content-Type': 'application/json' },
+    });
+    const rows = await res.json().catch(() => []);
+    // 目录项没有 id（或 id 为 null），只留真文件
+    return (Array.isArray(rows) ? rows : [])
+      .filter((r) => r && r.name && r.id)
+      .map((r) => ({
+        name: r.name,
+        size: (r.metadata && r.metadata.size) || 0,
+        updated_at: r.updated_at || '',
+      }));
+  },
+
+  /** 公开桶的直链（不请求，纯拼字符串） */
+  publicUrl(bucket, path) {
+    return `${BASE}/storage/v1/object/public/${bucket}/${encodePath(path)}`;
+  },
+
+  /** 从公开桶删文件（只删本站那份，GitHub 上的要自己去仓库删） */
+  async removePublic(bucket, paths) {
+    if (!paths || !paths.length) return;
+    await storageReq('DELETE', `object/${bucket}`, {
+      body: JSON.stringify({ prefixes: paths.map(encodePath) }),
+      headers: { 'Content-Type': 'application/json' },
+    });
+  },
 };
+
+/** 路径逐段编码 —— 中文文件名要能进 URL，斜杠要保留 */
+function encodePath(path) {
+  return String(path).split('/').map(encodeURIComponent).join('/');
+}
 
 /* ------------------------------------------------------------
    账户管理 —— 改显示名 / 改密码 / 注销（全部打 GoTrue 的 /user）
@@ -367,7 +432,7 @@ export const sbStore = {
 /** 打一个 GoTrue /auth/v1/user 的请求（PATCH 改 / GET 查 / PUT 更新） */
 async function userReq(method, body) {
   const token = await ensureFresh();
-  if (!token) throw new Error('NOT_SIGNED_IN');
+  if (!token) throw new Error('还没登录，或登录已失效 —— 先登录一次');
   const res = await fetch(`${BASE}/auth/v1/user`, {
     method,
     headers: { apikey: KEY, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -402,7 +467,7 @@ export async function updateDisplayName(name) {
 export async function updatePassword(newPassword) {
   if (!newPassword || String(newPassword).length < 6) throw new Error('密码至少 6 位');
   const token = await ensureFresh();
-  if (!token) throw new Error('NOT_SIGNED_IN');
+  if (!token) throw new Error('还没登录，或登录已失效 —— 先登录一次');
   const res = await fetch(`${BASE}/auth/v1/user`, {
     method: 'PUT',
     headers: { apikey: KEY, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -424,7 +489,7 @@ export async function updatePassword(newPassword) {
 /** 注销账户（不可恢复，会连带删掉该用户名下所有数据 —— 外键 on delete cascade） */
 export async function deleteAccount() {
   const token = await ensureFresh();
-  if (!token) throw new Error('NOT_SIGNED_IN');
+  if (!token) throw new Error('还没登录，或登录已失效 —— 先登录一次');
   const res = await fetch(`${BASE}/auth/v1/user`, {
     method: 'DELETE',
     headers: { apikey: KEY, Authorization: `Bearer ${token}` },

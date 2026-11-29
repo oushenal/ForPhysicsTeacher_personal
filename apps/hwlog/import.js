@@ -14,9 +14,10 @@
 
    解析逻辑在 ./xlsx-parse.js（纯计算，有 Node 断言脚本）。
    ============================================================ */
-import { el } from '../../assets/dom.js?v=49';
-import { sb } from '../../assets/supabase.js?v=49';
-import { analyzeRows, guessCohortName } from './xlsx-parse.js?v=49';
+import { el } from '../../assets/dom.js?v=63';
+import { button, notice } from './ui.js?v=63';
+import { sb } from '../../assets/supabase.js?v=63';
+import { analyzeRows, guessCohortName } from './xlsx-parse.js?v=63';
 
 /** 路由片段：'#/hwlog/<班名>/~import' */
 export const IMPORT_SEG = '~import';
@@ -42,7 +43,7 @@ function loadXlsx() {
   xlsxPromise = new Promise((resolve, reject) => {
     const s = document.createElement('script');
     // src 相对**页面**（index.html 所在目录），不是相对这个模块
-    s.src = './assets/vendor/xlsx.full.min.js?v=49';
+    s.src = './assets/vendor/xlsx.full.min.js?v=63';
     s.onload = () => (window.XLSX ? resolve(window.XLSX) : reject(new Error('xlsx 已加载但没挂上 window.XLSX')));
     s.onerror = () => reject(new Error('解析库加载失败 —— assets/vendor/xlsx.full.min.js 在吗？'));
     document.head.appendChild(s);
@@ -51,22 +52,11 @@ function loadXlsx() {
 }
 
 /* ------------------------------------------------------------
-   小件（本文件自用，注意别和 CSS 里的类名对不上）
+   小件
+   ------------------------------------------------------------
+   button / notice 已收到 ./ui.js（和 hwlog.js / pick.js / praise.js 共用），
+   别再在这里写第二份。
    ------------------------------------------------------------ */
-function button(text, cls) {
-  const b = el('button', 'btn' + (cls ? ' ' + cls : ''));
-  b.type = 'button';
-  b.textContent = text;
-  return b;
-}
-
-function notice(text, kind) {
-  const n = el('div', 'notice');
-  if (kind) n.dataset.kind = kind;
-  n.appendChild(el('span', 'mk', kind === 'bad' ? '○' : '●'));
-  n.appendChild(el('span', 'notice-txt', text));
-  return n;
-}
 
 /** 一行「标签 + 值」，review 卡片里用 */
 function fact(label, value, tone) {

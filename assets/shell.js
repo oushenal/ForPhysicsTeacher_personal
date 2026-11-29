@@ -4,22 +4,22 @@
    当前阶段：S0 外观已定稿（纸质档）。
    ============================================================ */
 
-import { $, el, safeDecode, toast } from './dom.js?v=49';
-import { renderPhysicsList, renderDemoStage } from '../apps/physics/demos.js?v=49';
+import { $, el, safeDecode, toast } from './dom.js?v=63';
+import { renderPhysicsList, renderDemoStage } from '../apps/physics/demos.js?v=63';
 import {
   renderHwlog, bindRerender as bindHwlogRerender, primeHwlog,
-} from '../apps/hwlog/hwlog.js?v=49';
+} from '../apps/hwlog/hwlog.js?v=63';
 import {
   renderScore, bindRerender as bindScoreRerender, primeScore,
-} from '../apps/score/score.js?v=49';
-import { captureSessionFromUrl, isSignedIn, currentDisplayName, currentEmail } from './supabase.js?v=49';
+} from '../apps/score/score.js?v=63';
+import { captureSessionFromUrl, isSignedIn, currentDisplayName, currentEmail } from './supabase.js?v=63';
 import {
   loadLinks, customLinks, resetLinks, addLink, removeLink, normalizeUrl,
-} from './links.js?v=49';
-import { renderMisc, bindRerender as bindMiscRerender, primeMisc } from '../apps/misc/misc.js?v=49';
-import { renderSettings as renderSettingsPage } from '../apps/settings/settings.js?v=49';
-import { applyStoredTheme } from './theme.js?v=49';
-import { applyOverride, saveOverride, loadOverrides, resetOverrides } from './overrides.js?v=49';
+} from './links.js?v=63';
+import { renderMisc, bindRerender as bindMiscRerender, primeMisc } from '../apps/misc/misc.js?v=63';
+import { renderSettings as renderSettingsPage } from '../apps/settings/settings.js?v=63';
+import { applyStoredTheme } from './theme.js?v=63';
+import { applyOverride, saveOverride, loadOverrides, resetOverrides } from './overrides.js?v=63';
 
 /* ------------------------------------------------------------
    0. 外部配置（改地址去 assets/config.js，不要改这里）
@@ -339,7 +339,7 @@ function editForm() {
       if (isBuiltin) {
         await saveOverride(e.mod.id, { name: t, desc: fDesc.value });
       } else {
-        const { renameLink } = await import('./links.js?v=49');
+        const { renameLink } = await import('./links.js?v=63');
         await renameLink(e.link.id, t, fDesc.value);
       }
       HOME.edit = null;
@@ -734,6 +734,10 @@ function boot() {
   bindHwlogRerender(render);
   bindScoreRerender(render);
   bindMiscRerender(render);
+
+  // 2026-11-24：GitHub 同步功能已去掉（演示改为一律存 Supabase）。
+  // 浏览器里可能还留着之前配的 PAT —— 敏感凭证不该继续躺在 localStorage，顺手清掉。
+  try { localStorage.removeItem('physics.gh.token'); } catch { /* 隐私模式 */ }
 
   // 主题要在第一次渲染前恢复，否则会闪一下默认浅色
   applyStoredTheme();

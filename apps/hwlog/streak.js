@@ -13,6 +13,28 @@
    ============================================================ */
 
 /**
+ * 单人的连续缺交详情（内部共用，别在外面重复写一遍循环）
+ * @returns {{ n:number, jobs:Array<{title, assign_date}> }}
+ */
+function streakDetail(studentId, assignments, marks) {
+  let n = 0;
+  const jobs = [];
+  for (let i = assignments.length - 1; i >= 0; i--) {
+    const a = assignments[i];
+    const m = marks?.get(a.id)?.get(studentId) || 'ok';
+    if (m !== 'missing') break;            // √ / 补 / 假 都算中断
+    n += 1;
+    jobs.push({ title: a.title, assign_date: a.assign_date || null });
+  }
+  return { n, jobs };
+}
+
+/** 单人连续缺交次数（可能为 0 或 1 —— 随机抽人要显示「连着几次」） */
+export function streakOf(studentId, assignments, marks) {
+  return streakDetail(studentId, assignments, marks).n;
+}
+
+/**
  * @param {Array} students   [{ id, student_no, name, sort }]
  * @param {Array} assignments [{ id, title, assign_date, sort }] **必须 sort 升序（旧→新）**
  * @param {Map}   marks      Map<assignmentId, Map<studentId, mark>>
@@ -25,22 +47,51 @@ export function computeStreaks(students, assignments, marks, min = 2) {
 
   const out = [];
   for (const st of students) {
-    let streak = 0;
-    const jobs = [];
-    // 从最新（数组末尾）往回推
-    for (let i = assignments.length - 1; i >= 0; i--) {
-      const a = assignments[i];
-      const m = marks?.get(a.id)?.get(st.id) || 'ok';
-      if (m !== 'missing') break;          // √ / 补 / 假 都算中断
-      streak += 1;
-      jobs.push({ title: a.title, assign_date: a.assign_date || null });
-    }
-    if (streak >= min) out.push({ ...st, streak, jobs });
+    const { n, jobs } = streakDetail(st.id, assignments, marks);
+    if (n >= min) out.push({ ...st, streak: n, jobs });
   }
 
   // 缺得多的排前面；同样多按学号
   return out.sort((x, y) => y.streak - x.streak
     || String(x.student_no).localeCompare(String(y.student_no)));
+}
+
+/**
+ * 表扬名单：**从未欠交**的学生。
+ *   · 补交（补）算已交 —— 不淘汰
+ *   · 请假（假）**不算**从未欠交 —— 淘汰（那次他确实没交，只是豁免了）
+ *   · 未交（○）淘汰
+ * 一个批次都没有时不表扬任何人（0 次作业谈不上全勤）。
+ * @returns [{ ...student, total, redo }]  按学号排序
+ */
+export function computePraise(students, assignments, marks) {
+  if (!students || !students.length || !assignments || !assignments.length) return [];
+
+  const out = [];
+  for (const st of students) {
+    let dirty = false;
+    let redo = 0;
+    for (const a of assignments) {
+      const m = marks?.get(a.id)?.get(st.id) || 'ok';
+      if (m === 'missing' || m === 'leave') { dirty = true; break; }
+      if (m === 'redo') redo += 1;
+    }
+    if (!dirty) out.push({ ...st, total: assignments.length, redo });
+  }
+  return out.sort((x, y) => String(x.student_no).localeCompare(String(y.student_no)));
+}
+
+/**
+ * 随机抽人的候选池 = **最近一次作业**的未交名单，附每人连续缺交次数。
+ * @returns {{ last:{title, assign_date}|null, list:Array }}
+ */
+export function pickCandidates(students, assignments, marks) {
+  const last = assignments && assignments.length ? assignments[assignments.length - 1] : null;
+  if (!last || !students || !students.length) return { last: null, list: [] };
+  const list = students
+    .filter((s) => (marks?.get(last.id)?.get(s.id) || 'ok') === 'missing')
+    .map((s) => ({ ...s, streak: streakOf(s.id, assignments, marks) }));
+  return { last: { title: last.title, assign_date: last.assign_date || null }, list };
 }
 
 /** 「连续缺交」的作业标题拼成一行（最新在前，中间用顿号） */
