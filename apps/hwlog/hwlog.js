@@ -53,6 +53,7 @@ const S = {
   editing: '',            // 班级页：正在改名的 assignment.id
   renaming: false,        // 录入页：改名表单是否展开
   streakMarks: null,      // 全量异常记录 Map<assignmentId, Map<studentId, mark>>（连续缺交统计）
+  streakRows: 0,          // 一共读了多少条（分页拉全后的总数，页面上会显示）
   streakLoading: false,
   editingCohort: '',      // 概览页：正在改名的 cohort.id
   archivedOpen: false,    // 概览页：已归档区是否展开
@@ -191,16 +192,36 @@ async function saveMarks(assignmentId, marks) {
   await sb.del('hw_marks', filter);
 }
 
-/** 拉**全量**异常记录 → Map<assignmentId, Map<studentId, mark>>（分析页用） */
+/**
+ * 拉**全量**异常记录 → { map: Map<assignmentId, Map<studentId, mark>>, total }
+ * （三个分析页用）
+ *
+ * 🔴 **必须自己分页**：PostgREST 默认最多只给 1000 行，而且**不报错**
+ *    （响应头里才有 `Content-Range: 0-999/1234`）。
+ *    数据攒到 1000 条以后，后面的记录悄悄没了 → 最近几次作业的 ○ 拉不回来
+ *    → 所有人"最近一次看起来都是 √" → **连续缺交名单整个变空**（2026-12 踩过）。
+ *    `order=id` 是必须的：不排序的话翻页会漏行/重行。
+ */
 async function loadAllMarks() {
-  const rows = await sb.select('hw_marks', 'select=assignment_id,student_id,mark');
-  const m = new Map();
-  for (const r of rows || []) {
-    if (!r || !r.assignment_id || !r.student_id) continue;
-    if (!m.has(r.assignment_id)) m.set(r.assignment_id, new Map());
-    m.get(r.assignment_id).set(r.student_id, r.mark);
+  const PAGE = 1000;
+  const map = new Map();
+  let total = 0;
+
+  for (let offset = 0; ; offset += PAGE) {
+    const rows = await sb.select(
+      'hw_marks',
+      `select=id,assignment_id,student_id,mark&order=id&limit=${PAGE}&offset=${offset}`,
+    );
+    const list = rows || [];
+    for (const r of list) {
+      if (!r || !r.assignment_id || !r.student_id) continue;
+      if (!map.has(r.assignment_id)) map.set(r.assignment_id, new Map());
+      map.get(r.assignment_id).set(r.student_id, r.mark);
+    }
+    total += list.length;
+    if (list.length < PAGE) break;      // 最后一页了
   }
-  return m;
+  return { map, total };
 }
 
 /**
@@ -211,7 +232,13 @@ function ensureMarks() {
   if (S.streakMarks || S.streakLoading) return;
   S.streakLoading = true;
   loadAllMarks()
-    .then((m) => { S.streakMarks = m; S.streakLoading = false; S.error = ''; rerender(); })
+    .then(({ map, total }) => {
+      S.streakMarks = map;
+      S.streakRows = total;
+      S.streakLoading = false;
+      S.error = '';
+      rerender();
+    })
     .catch((e) => {
       S.streakLoading = false;
       S.error = '读取作业记录失败：' + e.message;
@@ -1245,6 +1272,11 @@ function renderStreak(cohorts, marks) {
      <p>只列出连续 <b>2 次及以上</b>的；只缺 1 次不显示。</p>`;
   f.appendChild(rule);
 
+  // 读了多少条异常记录 —— 排查用（以前被 1000 行截断时这里能一眼看出来）
+  if (S.streakRows) {
+    f.appendChild(el('p', 'page-sub', `已读取 ${S.streakRows} 条异常记录`));
+  }
+
   // copyLines 在工具栏那一段已经声明（按钮的闭包要用它）
   let total = 0;
 
@@ -1262,9 +1294,17 @@ function renderStreak(cohorts, marks) {
 
     const last = asg[asg.length - 1];
     const baseLine = el('p', 'page-sub');
-    baseLine.textContent = last
-      ? `基准：最近一次「${last.title}」${fmtDate(last.assign_date) ? ' · ' + fmtDate(last.assign_date) : ''}`
-      : '这个班还没有登记过作业';
+    if (last) {
+      // 最近一次「未交」几人 —— 有这条就能立刻判断是"数据没读到"还是"真的没有连续"
+      let miss = 0;
+      const mm = marks.get(last.id);
+      if (mm) for (const v of mm.values()) if (v === 'missing') miss += 1;
+      baseLine.textContent = `基准：最近一次「${last.title}」`
+        + (fmtDate(last.assign_date) ? ' · ' + fmtDate(last.assign_date) : '')
+        + ` · 未交 ${miss} 人`;
+    } else {
+      baseLine.textContent = '这个班还没有登记过作业';
+    }
     f.appendChild(baseLine);
 
     if (!list.length) {

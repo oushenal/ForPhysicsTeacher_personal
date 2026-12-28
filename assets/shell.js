@@ -8,7 +8,7 @@ import { $, el, safeDecode, toast } from './dom.js?v=63';
 import { renderPhysicsList, renderDemoStage } from '../apps/physics/demos.js?v=63';
 import {
   renderHwlog, bindRerender as bindHwlogRerender, primeHwlog,
-} from '../apps/hwlog/hwlog.js?v=63';
+} from '../apps/hwlog/hwlog.js?v=64';
 import {
   renderScore, bindRerender as bindScoreRerender, primeScore,
 } from '../apps/score/score.js?v=63';
